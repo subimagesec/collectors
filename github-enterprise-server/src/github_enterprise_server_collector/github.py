@@ -115,7 +115,7 @@ class Client:
                     ) from None
             retryable = status in _RETRY_STATUSES or _rate_limited(status, headers)
             if retryable and attempt < _MAX_ATTEMPTS:
-                self._sleep(_retry_delay(headers, attempt))
+                self._sleep(_retry_delay(status, headers, attempt))
                 continue
             raise CollectorError(_status_message(path, status, headers))
         raise AssertionError("unreachable")
@@ -133,7 +133,7 @@ def _rate_limited(status: int, headers: Mapping[str, str]) -> bool:
     )
 
 
-def _retry_delay(headers: Mapping[str, str], attempt: int) -> float:
+def _retry_delay(status: int, headers: Mapping[str, str], attempt: int) -> float:
     lowered = _lowered(headers)
     retry_after = lowered.get("retry-after", "")
     reset = lowered.get("x-ratelimit-reset", "")
@@ -141,6 +141,9 @@ def _retry_delay(headers: Mapping[str, str], attempt: int) -> float:
         delay = float(retry_after)
     elif lowered.get("x-ratelimit-remaining") == "0" and reset.isdigit():
         delay = max(float(reset) - time.time(), 0.0) + 1.0
+    elif status == 429:
+        # GitHub asks for at least a minute when a rate limit gives no timing.
+        delay = _MAX_RETRY_DELAY
     else:
         return float(2**attempt)
     if delay > _MAX_RETRY_DELAY:

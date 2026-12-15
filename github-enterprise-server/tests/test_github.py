@@ -117,6 +117,19 @@ def test_a_rate_limited_page_is_retried(failure):
     assert len(snapshot["personal_access_tokens"]) == 1
 
 
+def test_a_rate_limit_without_timing_waits_a_minute():
+    server = FakeServer([token(1)])
+    server.failures["/admin/tokens"] = [(429, {}, b"")]
+    sleeps = []
+    client = github.Client(
+        f"{SERVER}/api/v3", CANARY, transport=server, sleep=sleeps.append
+    )
+
+    github.collect(client)
+
+    assert sleeps == [60.0]
+
+
 def test_a_long_rate_limit_stops_the_run_instead_of_retrying_early():
     server = FakeServer([token(1)])
     server.failures["/admin/tokens"] = [(429, {"Retry-After": "600"}, b"")]
