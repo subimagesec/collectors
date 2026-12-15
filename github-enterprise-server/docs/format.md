@@ -1,6 +1,6 @@
 # GitHub Enterprise Server snapshot format
 
-[schemas/v1.json](../schemas/v1.json) defines schema version `1.0`. The [Cartography GitHub module](https://docs.cartography.dev/modules/github/index.html) ingests it.
+[schemas/v1.json](../schemas/v1.json) defines schema version `1.0`. The [Cartography GitHub module](https://docs.cartography.dev/modules/github/index.html) and [Subimage](https://docs.subimage.io/docs/modules/github/setup#read-classic-personal-access-tokens) ingest it.
 
 ## Identity and coverage
 

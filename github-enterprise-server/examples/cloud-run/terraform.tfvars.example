@@ -10,5 +10,5 @@ bucket_name          = "example-collector-snapshots-replace-me"
 # Optional: Direct VPC egress when the instance has a private address.
 # vpc_subnetwork = "projects/example-security-project/regions/us-central1/subnetworks/collectors"
 
-# Optional: principals that read the snapshot, such as the identity that runs Cartography.
+# Optional: principals that read the snapshot, such as Subimage's GCP principal or the identity that runs Cartography.
 # snapshot_readers = ["serviceAccount:reader@example-consumer-project.iam.gserviceaccount.com"]

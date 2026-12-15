@@ -2,7 +2,7 @@
 
 A customer-run collector that exports a JSON snapshot of every classic personal access token on a GitHub Enterprise Server instance: its owner, scopes, note, creation time, and expiration. It never exports a token value or a token hash.
 
-GitHub Enterprise Server lists classic personal access tokens only through the site administrator endpoint [`GET /admin/tokens`](https://docs.github.com/en/enterprise-server@latest/rest/enterprise-admin/users#list-personal-access-tokens). GitHub Apps can't call it, and organization owners can't list the classic tokens of their members. The collector runs where you control a site administrator's token, so that token never leaves your network. It publishes only to the local file, S3 object, or Google Cloud Storage object that you select. [Cartography](https://docs.cartography.dev/modules/github/index.html) ingests the snapshot into its `GitHubPersonalAccessToken` nodes.
+GitHub Enterprise Server lists classic personal access tokens only through the site administrator endpoint [`GET /admin/tokens`](https://docs.github.com/en/enterprise-server@latest/rest/enterprise-admin/users#list-personal-access-tokens). GitHub Apps can't call it, and organization owners can't list the classic tokens of their members. The collector runs where you control a site administrator's token, so that token never leaves your network. It publishes only to the local file, S3 object, or Google Cloud Storage object that you select. [Cartography](https://docs.cartography.dev/modules/github/index.html) and [Subimage](https://subimage.io) ingest the snapshot as `GitHubPersonalAccessToken` nodes.
 
 ## Create the token
 
@@ -79,7 +79,21 @@ Run the collector once a day. Choose an example:
 
 The job needs outbound HTTPS to the instance and to the bucket, and accepts no inbound traffic.
 
-## Ingest the snapshot
+## Use with Subimage
+
+[Subimage](https://subimage.io) reads the snapshot from your bucket on each GitHub sync. It loads each token whose owner is a member of a synced organization, and links the token to those organizations; tokens of other users, and tokens without an owner, aren't loaded. To connect it, follow these steps:
+
+1. Create the token and deploy a scheduled example, as described earlier.
+1. Give Subimage read access to the snapshot:
+   - **GCS**: in the Cloud Run example, add the principal that Subimage reads as to `snapshot_readers`. That's the **GCP** module's service account (`serviceAccount:SERVICE_ACCOUNT_EMAIL`) or Workload Identity Federation principal (`principalSet://...`). When Subimage runs on GKE in your own project and the **GCP** module holds no key or Workload Identity Federation settings, it's `serviceAccount:si-INSTALL_ID-github@PROJECT_ID.iam.gserviceaccount.com`, which the GitHub module settings show. This grants read access to the whole snapshot bucket.
+   - **S3**: create the read-only `SubImageGitHubTokenSnapshotRole` that the Subimage setup guide describes, with the trust policy for where your Subimage deployment runs.
+1. In Subimage, open **Modules** > **GitHub**, and set the token snapshot location to the folder that holds the snapshot, such as the Cloud Run example's `snapshot_source` output. For S3, also enter the bucket's AWS account ID.
+
+The collector can reach your server directly or through the same proxy that Subimage uses: `--server-url` accepts the GitHub module's `github_url` as is. Either way, the snapshot names your server's own web address, the one that `github_web_url` holds, so Subimage matches it to your organizations.
+
+For details, see [Read classic personal access tokens](https://docs.subimage.io/docs/modules/github/setup#read-classic-personal-access-tokens) in the Subimage GitHub setup guide.
+
+## Use with Cartography
 
 Pass the bucket prefix or file to Cartography's `--github-enterprise-server-token-source`, in a run that also syncs the instance's organizations with `--github-config-env-var`. Cartography links each token to the organizations that its owner belongs to. See [Classic PATs on GitHub Enterprise Server](https://docs.cartography.dev/modules/github/config.html#classic-pats-on-github-enterprise-server).
 
