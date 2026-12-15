@@ -85,7 +85,7 @@ The job needs outbound HTTPS to the instance and to the bucket, and accepts no i
 
 1. Create the token and deploy a scheduled example, as described earlier.
 1. Give Subimage read access to the snapshot:
-   - **GCS**: in the Cloud Run example, add the full IAM principal that Subimage's GitHub module settings show to `snapshot_readers`, such as `serviceAccount:SERVICE_ACCOUNT_EMAIL`, a `principalSet://` member for Workload Identity Federation, or `serviceAccount:si-INSTALL_ID-github@PROJECT_ID.iam.gserviceaccount.com` when Subimage runs on GKE in your own project. This grants read access to the whole snapshot bucket.
+   - **GCS**: in the Cloud Run example, add the principal that Subimage reads as to `snapshot_readers`. That's the **GCP** module's service account (`serviceAccount:SERVICE_ACCOUNT_EMAIL`) or Workload Identity Federation principal (`principalSet://...`). When Subimage runs on GKE in your own project and the **GCP** module holds no key or Workload Identity Federation settings, it's `serviceAccount:si-INSTALL_ID-github@PROJECT_ID.iam.gserviceaccount.com`, which the GitHub module settings show. This grants read access to the whole snapshot bucket.
    - **S3**: create the read-only `SubImageGitHubTokenSnapshotRole` that the Subimage setup guide describes, with the trust policy for where your Subimage deployment runs.
 1. In Subimage, open **Modules** > **GitHub**, and set the token snapshot location to the folder that holds the snapshot, such as the Cloud Run example's `snapshot_source` output. For S3, also enter the bucket's AWS account ID.
 
