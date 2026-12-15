@@ -7,7 +7,7 @@ from github_enterprise_server_collector import output
 
 
 def test_file_replacement_is_private_and_contains_exact_snapshot(tmp_path):
-    path = tmp_path / "snapshot.json"
+    path = tmp_path / "snapshot#1.json"
     path.write_bytes(b"previous snapshot")
     path.chmod(0o644)
 

@@ -22,7 +22,9 @@ class Destination:
 def destination(value: str) -> Destination:
     if not value or value == "-":
         raise PublicationError("Use a local file path, s3:// URL, or gs:// URL.")
-    if not urlsplit(value).path.endswith(".json"):
+    # A local path may contain "#" or "?", which URL parsing would cut off.
+    name = urlsplit(value).path if "://" in value else value
+    if not name.endswith(".json"):
         # Consumers read only .json objects, so any other name would be ignored.
         raise PublicationError("The output must name a .json file.")
     if "://" not in value:
