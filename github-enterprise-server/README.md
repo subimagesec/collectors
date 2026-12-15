@@ -35,7 +35,7 @@ Replace `https://github.example.com` with the URL that you use to reach the inst
 
 If a proxy fronts the instance, use the proxy's URL and keep its path prefix, for example `https://proxy.example.com/ghe`. The proxy must forward `GET /api/v3/user` and `GET /api/v3/admin/tokens` under that prefix. When it refuses one, the collector names the proxy's host and the refused path. The snapshot's `server_url` is still the instance's own web address, which the collector reads from GitHub, so consumers match it to the instance's organizations without any extra setting.
 
-The collector trusts the system certificate store. If the instance uses a private certificate authority, set `SSL_CERT_FILE` to a bundle that includes it. The collector honors `HTTPS_PROXY` and refuses redirects, so the token reaches only the URL that you configure.
+The collector trusts the system certificate store. If the instance uses a private certificate authority, set `SSL_CERT_FILE` to a bundle that includes it. The container image runs Python 3.13, which also rejects certificates that don't follow RFC 5280, such as a CA certificate without a key usage extension. If verification fails, the error names the reason. The collector honors `HTTPS_PROXY` and refuses redirects, so the token reaches only the URL that you configure.
 
 To upload with the cloud SDK's credential chain, install an extra and pass a bucket URL:
 

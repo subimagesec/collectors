@@ -85,7 +85,16 @@ def urllib_transport(url: str, headers: Mapping[str, str]) -> Response:
         except OSError:
             body = b""
         return error.code, _header_fields(error.headers), body
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        rejected = getattr(error, "reason", error)
+        if isinstance(rejected, ssl.SSLCertVerificationError):
+            # Python 3.13 also rejects certificates that break RFC 5280, such
+            # as a CA without key usage, so the reason is worth showing.
+            raise CollectorError(
+                "The GitHub Enterprise Server certificate failed verification: "
+                f"{rejected.verify_message}. Set SSL_CERT_FILE to a bundle with "
+                "the CA that issued it."
+            ) from None
         raise CollectorError(
             "Could not reach the GitHub Enterprise Server API. Check the URL, "
             "network access, proxy settings, and TLS trust (SSL_CERT_FILE)."

@@ -1,5 +1,8 @@
 import http.server
 import json
+import shutil
+import ssl
+import subprocess
 import threading
 
 import pytest
@@ -427,3 +430,52 @@ def test_an_error_body_is_kept_for_diagnosis(monkeypatch):
 
     assert status == 403
     assert json.loads(body) == {"documentation_url": "https://docs.github.com/rest"}
+
+
+def test_an_untrusted_certificate_names_the_reason(monkeypatch, tmp_path):
+    if not shutil.which("openssl"):
+        pytest.skip("needs the openssl command")
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=127.0.0.1",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-keyout",
+            key,
+            "-out",
+            cert,
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    class Ok(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    server = _serve(Ok, monkeypatch)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    try:
+        with pytest.raises(github.CollectorError) as raised:
+            github.urllib_transport(f"https://127.0.0.1:{server.server_port}/", {})
+    finally:
+        server.shutdown()
+
+    assert "failed verification: self-signed certificate" in str(raised.value)
