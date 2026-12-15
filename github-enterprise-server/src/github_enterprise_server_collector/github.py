@@ -325,9 +325,15 @@ def _origin(value: Any, field: str) -> str:
 def _token(raw: Any, server_url: str, *, include_notes: bool) -> dict[str, Any]:
     # A missing field must not read as a null one: a missing expires_at would
     # become a token that never expires, and a missing user an ownerless token.
-    if not isinstance(raw, dict) or not _TOKEN_FIELDS <= raw.keys():
+    if not isinstance(raw, dict):
         raise CollectorError(
             "GitHub Enterprise Server returned an unexpected token record."
+        )
+    missing = sorted(_TOKEN_FIELDS - raw.keys())
+    if missing:
+        raise CollectorError(
+            "GitHub Enterprise Server returned a token record without "
+            f"{', '.join(missing)}."
         )
     token_id = raw.get("id")
     if not isinstance(token_id, int) or isinstance(token_id, bool) or token_id <= 0:

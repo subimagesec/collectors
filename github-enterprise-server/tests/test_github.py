@@ -292,6 +292,17 @@ def test_a_malformed_record_fails_the_run_without_echoing_it(record):
     assert CANARY not in str(raised.value)
 
 
+@pytest.mark.parametrize(
+    ("dropped", "named"),
+    [({"expires_at"}, "expires_at"), ({"user", "expires_at"}, "expires_at, user")],
+)
+def test_a_record_missing_a_field_names_the_field(dropped, named):
+    record = {key: value for key, value in token(1).items() if key not in dropped}
+
+    with pytest.raises(github.CollectorError, match=f"without {named}\\.$"):
+        collect(FakeServer([record]))
+
+
 def test_the_token_is_sent_only_in_the_authorization_header():
     server = FakeServer([token(1)])
 
