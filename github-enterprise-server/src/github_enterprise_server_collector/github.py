@@ -23,6 +23,9 @@ _MAX_ATTEMPTS = 4
 _MAX_RETRY_DELAY = 60.0
 _SCOPE_NAME = re.compile(r"[a-z][a-z0-9_:]*")
 _TOKEN_FIELDS = frozenset({"id", "scopes", "created_at", "expires_at", "user"})
+# Every answer from GitHub Enterprise Server carries one of these; a proxy or
+# firewall that refuses a request on its own sends neither.
+_GITHUB_RESPONSE_HEADERS = ("x-github-request-id", "x-github-enterprise-version")
 
 Response = tuple[int, Mapping[str, str], bytes]
 Transport = Callable[[str, Mapping[str, str]], Response]
@@ -45,9 +48,11 @@ def api_base_url(url: str) -> str:
             "Use the https:// URL of the GitHub Enterprise Server instance, "
             "without credentials, a query, or a fragment."
         )
-    path = parsed.path.rstrip("/")
+    # The GraphQL endpoint is accepted too, so an address copied from a GitHub
+    # integration's settings works as is. A proxy's path prefix stays.
+    path = parsed.path.rstrip("/").removesuffix("/graphql")
     if not path.endswith("/api/v3"):
-        path = f"{path}/api/v3"
+        path = f"{path}/v3" if path.endswith("/api") else f"{path}/api/v3"
     return urlunsplit(("https", parsed.netloc, path, "", ""))
 
 
@@ -117,7 +122,7 @@ class Client:
             if retryable and attempt < _MAX_ATTEMPTS:
                 self._sleep(_retry_delay(status, headers, attempt))
                 continue
-            raise CollectorError(_status_message(path, status, headers))
+            raise CollectorError(_status_message(url, path, status, headers))
         raise AssertionError("unreachable")
 
 
@@ -154,7 +159,20 @@ def _retry_delay(status: int, headers: Mapping[str, str], attempt: int) -> float
     return delay
 
 
-def _status_message(path: str, status: int, headers: Mapping[str, str]) -> str:
+def _status_message(
+    url: str, path: str, status: int, headers: Mapping[str, str]
+) -> str:
+    lowered = _lowered(headers)
+    if status in (401, 403, 404) and not any(
+        name in lowered for name in _GITHUB_RESPONSE_HEADERS
+    ):
+        # Blaming the token here would send the operator to the wrong fix.
+        parts = urlsplit(url)
+        return (
+            f"A proxy or firewall at {parts.netloc}, not GitHub Enterprise Server, "
+            f"refused GET {parts.path} with HTTP {status}: the response has none "
+            "of GitHub's headers. Let it forward that path to the server."
+        )
     if _rate_limited(status, headers):
         return (
             "GitHub Enterprise Server kept rate limiting the collector. "

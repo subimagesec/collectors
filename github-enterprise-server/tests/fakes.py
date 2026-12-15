@@ -53,7 +53,11 @@ class FakeServer:
     def __call__(self, url, headers):
         self.requests.append((url, dict(headers)))
         parsed = urlsplit(url)
-        path = parsed.path.removeprefix("/api/v3")
+        path = parsed.path.partition("/api/v3")[2]
+        status, headers, body = self._respond(parsed, path)
+        return status, {"X-GitHub-Request-Id": "0000:0000", **headers}, body
+
+    def _respond(self, parsed, path):
         if self.failures.get(path):
             return self.failures[path].pop(0)
         if path == "/user":

@@ -31,7 +31,11 @@ uv run github-enterprise-server-collector \
   --output output/github-enterprise-server.json
 ```
 
-Replace `https://github.example.com` with the URL that you use to reach the instance. If a proxy fronts the instance API, use the proxy's URL: the collector appends `/api/v3` unless the URL already ends with it. The collector trusts the system certificate store. If the instance uses a private certificate authority, set `SSL_CERT_FILE` to a bundle that includes it. The collector honors `HTTPS_PROXY` and refuses redirects, so the token reaches only the URL that you configure.
+Replace `https://github.example.com` with the URL that you use to reach the instance. The collector also accepts the instance's REST root (`/api/v3`) or GraphQL endpoint (`/api/graphql`), so an address copied from another GitHub integration's settings works as is.
+
+If a proxy fronts the instance, use the proxy's URL and keep its path prefix, for example `https://proxy.example.com/ghe`. The proxy must forward `GET /api/v3/user` and `GET /api/v3/admin/tokens` under that prefix. When it refuses one, the collector names the proxy's host and the refused path. The snapshot's `server_url` is still the instance's own web address, which the collector reads from GitHub, so consumers match it to the instance's organizations without any extra setting.
+
+The collector trusts the system certificate store. If the instance uses a private certificate authority, set `SSL_CERT_FILE` to a bundle that includes it. The collector honors `HTTPS_PROXY` and refuses redirects, so the token reaches only the URL that you configure.
 
 To upload with the cloud SDK's credential chain, install an extra and pass a bucket URL:
 

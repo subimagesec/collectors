@@ -7,6 +7,8 @@ from fakes import CANARY, SERVER, FakeServer, token
 
 from github_enterprise_server_collector import github
 
+PROXY = "https://proxy.example.invalid/ghes"
+
 
 def collect(server, **kwargs):
     client = github.Client(
@@ -157,6 +159,39 @@ def test_a_refused_token_list_names_the_token_requirement(status):
     assert CANARY not in str(raised.value)
 
 
+def test_a_proxy_at_another_address_keeps_the_server_url():
+    server = FakeServer([token(1)])
+    client = github.Client(f"{PROXY}/api/v3", CANARY, transport=server)
+
+    snapshot = github.collect(client)
+
+    assert {url.split("/api/v3")[0] for url, _ in server.requests} == {PROXY}
+    assert snapshot["server_url"] == SERVER
+    assert snapshot["personal_access_tokens"][0]["owner"]["html_url"] == (
+        f"{SERVER}/octocat"
+    )
+
+
+def test_a_proxy_refusal_names_the_proxy_and_the_path():
+    server = FakeServer([token(1)])
+
+    def proxy(url, headers):
+        if "/admin/tokens" in url:
+            return 403, {"Content-Type": "text/html"}, CANARY.encode()
+        return server(url, headers)
+
+    client = github.Client(f"{PROXY}/api/v3", CANARY, transport=proxy)
+
+    with pytest.raises(github.CollectorError) as raised:
+        github.collect(client)
+
+    message = str(raised.value)
+    assert "proxy.example.invalid" in message
+    assert "/ghes/api/v3/admin/tokens" in message
+    assert "site_admin" not in message
+    assert CANARY not in message
+
+
 @pytest.mark.parametrize(
     "record",
     [
@@ -196,10 +231,10 @@ def test_the_token_is_sent_only_in_the_authorization_header():
         ("https://ghes.example.invalid", f"{SERVER}/api/v3"),
         ("https://ghes.example.invalid/", f"{SERVER}/api/v3"),
         ("https://ghes.example.invalid/api/v3/", f"{SERVER}/api/v3"),
-        (
-            "https://proxy.example.invalid/ghes",
-            "https://proxy.example.invalid/ghes/api/v3",
-        ),
+        ("https://ghes.example.invalid/api", f"{SERVER}/api/v3"),
+        ("https://ghes.example.invalid/api/graphql", f"{SERVER}/api/v3"),
+        (PROXY, f"{PROXY}/api/v3"),
+        (f"{PROXY}/api/graphql", f"{PROXY}/api/v3"),
     ],
 )
 def test_api_base_url_accepts_the_instance_or_its_api(value, expected):
