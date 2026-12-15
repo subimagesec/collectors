@@ -49,8 +49,8 @@ in order:
 
    | Cloud | Example | Reader access |
    | --- | --- | --- |
-   | Google Cloud | [Cloud Run and Cloud Scheduler](examples/cloud-run/README.md) | Add the reader's principal to `snapshot_readers`: for Subimage, its GCP integration's principal, or `si-INSTALL_ID-github` when Subimage runs on GKE in the user's project. |
-   | Kubernetes | [CronJob](examples/kubernetes/README.md) | Grant read access to the bucket yourself. For Subimage on S3, create `SubImageGitHubTokenSnapshotRole` from the Subimage setup guide. |
+   | Google Cloud | [Cloud Run and Cloud Scheduler](examples/cloud-run/README.md) | Add the reader's full IAM principal to `snapshot_readers`: for Subimage, the principal its GitHub module settings show, such as `serviceAccount:si-INSTALL_ID-github@PROJECT_ID.iam.gserviceaccount.com` when Subimage runs on GKE in the user's project. |
+   | Kubernetes | [CronJob](examples/kubernetes/README.md) | Grant list and read access to the snapshot's prefix yourself. For Subimage on S3, create `SubImageGitHubTokenSnapshotRole` from the Subimage setup guide. |
 
    Pin `ghcr.io/subimagesec/collectors/github-enterprise-server` by digest:
 
