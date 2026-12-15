@@ -21,7 +21,9 @@ MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 _RETRY_STATUSES = frozenset({429, 502, 503, 504})
 _MAX_ATTEMPTS = 4
 _MAX_RETRY_DELAY = 60.0
-_SCOPE_NAME = re.compile(r"[a-z][a-z0-9_:]*")
+_LINK_RELATION = re.compile(r';\s*rel\s*=\s*(?:"([^"]*)"|([^\s;,]+))', re.IGNORECASE)
+_ERROR_BODY_BYTES = 64 * 1024
+_GITHUB_DOCS_HOSTS = frozenset({"docs.github.com", "developer.github.com"})
 _TOKEN_FIELDS = frozenset({"id", "scopes", "created_at", "expires_at", "user"})
 # Every answer from GitHub Enterprise Server carries one of these; a proxy or
 # firewall that refuses a request on its own sends neither.
@@ -75,14 +77,29 @@ def urllib_transport(url: str, headers: Mapping[str, str]) -> Response:
                 raise CollectorError(
                     "A GitHub Enterprise Server response is too large."
                 )
-            return response.status, dict(response.headers), body
+            return response.status, _header_fields(response.headers), body
     except urllib.error.HTTPError as error:
-        return error.code, dict(error.headers or {}), b""
+        # Read only to tell GitHub's own refusals from a proxy's; never logged.
+        try:
+            body = error.read(_ERROR_BODY_BYTES)
+        except OSError:
+            body = b""
+        return error.code, _header_fields(error.headers), body
     except (urllib.error.URLError, TimeoutError, OSError):
         raise CollectorError(
             "Could not reach the GitHub Enterprise Server API. Check the URL, "
             "network access, proxy settings, and TLS trust (SSL_CERT_FILE)."
         ) from None
+
+
+def _header_fields(message: Any) -> dict[str, str]:
+    # A header sent in several fields, such as Link, is one comma-separated list.
+    if message is None:
+        return {}
+    fields: dict[str, str] = {}
+    for name in message.keys():
+        fields.setdefault(name.lower(), ", ".join(message.get_all(name)))
+    return fields
 
 
 class Client:
@@ -122,7 +139,7 @@ class Client:
             if retryable and attempt < _MAX_ATTEMPTS:
                 self._sleep(_retry_delay(status, headers, attempt))
                 continue
-            raise CollectorError(_status_message(url, path, status, headers))
+            raise CollectorError(_status_message(url, path, status, headers, body))
         raise AssertionError("unreachable")
 
 
@@ -159,19 +176,29 @@ def _retry_delay(status: int, headers: Mapping[str, str], attempt: int) -> float
     return delay
 
 
-def _status_message(
-    url: str, path: str, status: int, headers: Mapping[str, str]
-) -> str:
+def _answered_by_github(headers: Mapping[str, str], body: bytes) -> bool:
     lowered = _lowered(headers)
-    if status in (401, 403, 404) and not any(
-        name in lowered for name in _GITHUB_RESPONSE_HEADERS
-    ):
+    if any(name in lowered for name in _GITHUB_RESPONSE_HEADERS):
+        return True
+    # A proxy that strips headers may still pass GitHub's error body through.
+    try:
+        error = json.loads(body)
+    except ValueError:
+        return False
+    link = error.get("documentation_url") if isinstance(error, dict) else None
+    return isinstance(link, str) and urlsplit(link).hostname in _GITHUB_DOCS_HOSTS
+
+
+def _status_message(
+    url: str, path: str, status: int, headers: Mapping[str, str], body: bytes
+) -> str:
+    if status in (401, 403, 404) and not _answered_by_github(headers, body):
         # Blaming the token here would send the operator to the wrong fix.
         parts = urlsplit(url)
         return (
-            f"A proxy or firewall at {parts.netloc}, not GitHub Enterprise Server, "
-            f"refused GET {parts.path} with HTTP {status}: the response has none "
-            "of GitHub's headers. Let it forward that path to the server."
+            f"A proxy or firewall at {parts.netloc} probably refused GET "
+            f"{parts.path} with HTTP {status}: the response has neither GitHub's "
+            "headers nor its error format. Let it forward that path to the server."
         )
     if _rate_limited(status, headers):
         return (
@@ -220,8 +247,13 @@ def collect(
             # A token created during the run shifts later pages, so a token can
             # appear on two pages.
             tokens[token["id"]] = token
-        if not batch or not _has_next_page(page_headers, len(batch)):
+        if not _has_next_page(page_headers, len(batch)):
             break
+        if not batch:
+            raise CollectorError(
+                "GitHub Enterprise Server returned an empty page of tokens that "
+                "points to another page."
+            )
     else:
         raise CollectorError("The token list has more pages than the collector reads.")
 
@@ -244,7 +276,10 @@ def _has_next_page(headers: Mapping[str, str], count: int) -> bool:
     link = _lowered(headers).get("link")
     if link is None:
         return count >= PAGE_SIZE
-    return 'rel="next"' in link
+    return any(
+        "next" in (quoted or bare).lower().split()
+        for quoted, bare in _LINK_RELATION.findall(link)
+    )
 
 
 def _check_scopes(headers: Mapping[str, str], warn: Callable[[str], None]) -> None:
@@ -261,12 +296,10 @@ def _check_scopes(headers: Mapping[str, str], warn: Callable[[str], None]) -> No
         )
     extra = scopes - {"site_admin"}
     if extra:
-        # Only well-formed scope names reach the log, never arbitrary header text.
-        named = sorted(scope for scope in extra if _SCOPE_NAME.fullmatch(scope))
-        listed = ", ".join(named) if named else "unrecognized scopes"
+        # A count, not the names: header text never reaches the log.
         warn(
-            f"The token has scopes the collector doesn't need: {listed}. "
-            "Use a token with only site_admin."
+            f"The token has {len(extra)} scopes besides site_admin, which the "
+            "collector doesn't need. Use a token with only site_admin."
         )
 
 
@@ -294,7 +327,7 @@ def _token(raw: Any, server_url: str, *, include_notes: bool) -> dict[str, Any]:
     token_id = raw.get("id")
     if not isinstance(token_id, int) or isinstance(token_id, bool) or token_id <= 0:
         raise CollectorError("A token record has no valid ID.")
-    scopes = raw.get("scopes") or []
+    scopes = [] if raw["scopes"] is None else raw["scopes"]
     if not isinstance(scopes, list) or not all(isinstance(s, str) for s in scopes):
         raise CollectorError(f"Token {token_id} has malformed scopes.")
     note = raw.get("note")
@@ -334,8 +367,12 @@ def _owner(raw: Any, server_url: str, token_id: int) -> dict[str, str] | None:
     if not isinstance(login, str) or not login or not isinstance(html_url, str):
         raise CollectorError(f"Token {token_id} has a malformed owner.")
     # Consumers match owners to organization members by exact profile URL, so
-    # it must be a plain profile on the same instance.
-    path = urlsplit(html_url).path.strip("/")
-    if _origin(html_url, "owner profile URL") != server_url or not path or "/" in path:
+    # it must be the owner's own profile on the same instance.
+    path = urlsplit(html_url).path
+    if (
+        _origin(html_url, "owner profile URL") != server_url
+        or "/" in login
+        or path.lower() != f"/{login}".lower()
+    ):
         raise CollectorError(f"Token {token_id} has a malformed owner.")
     return {"login": login, "html_url": html_url}

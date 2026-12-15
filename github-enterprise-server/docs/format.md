@@ -12,7 +12,7 @@ Each record in `personal_access_tokens` has these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `id` | The token's authorization ID. GitHub Enterprise Cloud reports the same ID as `credential_id` in SAML credential authorizations. |
+| `id` | The token's authorization ID. GitHub Enterprise Cloud reports the same ID as `authorized_credential_id` in SAML credential authorizations. |
 | `note` | The name that the owner gave the token, or `null`. Always `null` with `--omit-notes`. |
 | `scopes` | The token's OAuth scopes, sorted and without duplicates. An empty list means the token has no scopes and can read only public data. |
 | `created_at` | When the token was created, in UTC. |

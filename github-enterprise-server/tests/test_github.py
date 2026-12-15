@@ -56,6 +56,34 @@ def test_a_server_that_caps_the_page_size_is_read_to_the_last_page():
     assert all(url.startswith(SERVER) for url, _ in server.requests)
 
 
+@pytest.mark.parametrize("relation", ["rel=next", 'rel="prev next"', "REL=NEXT"])
+def test_every_spelling_of_a_next_link_is_followed(relation):
+    server = FakeServer([token(i) for i in range(1, 86)], page_size=30)
+
+    def spelled(url, headers):
+        status, response_headers, body = server(url, headers)
+        if "Link" in response_headers:
+            response_headers["Link"] = response_headers["Link"].replace(
+                'rel="next"', relation
+            )
+        return status, response_headers, body
+
+    server.links = True
+    client = github.Client(f"{SERVER}/api/v3", CANARY, transport=spelled)
+
+    assert len(github.collect(client)["personal_access_tokens"]) == 85
+
+
+def test_an_empty_page_that_points_to_another_fails_the_run():
+    server = FakeServer([token(1)])
+    server.failures["/admin/tokens"] = [
+        (200, {"Link": f'<{SERVER}/api/v3/admin/tokens?page=2>; rel="next"'}, b"[]")
+    ]
+
+    with pytest.raises(github.CollectorError, match="empty page"):
+        collect(server)
+
+
 def test_notes_are_left_out_on_request():
     snapshot = collect(FakeServer([token(1)]), include_notes=False)
 
@@ -86,8 +114,8 @@ def test_extra_token_scopes_are_reported():
     collect(FakeServer([token(1)], scopes="site_admin, repo"), warn=warnings.append)
 
     assert warnings == [
-        "The token has scopes the collector doesn't need: repo. "
-        "Use a token with only site_admin."
+        "The token has 1 scopes besides site_admin, which the collector doesn't "
+        "need. Use a token with only site_admin."
     ]
 
 
@@ -95,10 +123,12 @@ def test_the_scope_warning_never_repeats_unrecognized_header_text():
     warnings = []
 
     collect(
-        FakeServer([token(1)], scopes=f"site_admin, {CANARY}"), warn=warnings.append
+        FakeServer([token(1)], scopes="site_admin, synthetic_secret_1"),
+        warn=warnings.append,
     )
 
     assert len(warnings) == 1
+    assert "synthetic_secret_1" not in warnings[0]
     assert CANARY not in warnings[0]
 
 
@@ -172,6 +202,32 @@ def test_a_proxy_at_another_address_keeps_the_server_url():
     )
 
 
+def test_scopes_reported_as_null_become_an_empty_list():
+    snapshot = collect(FakeServer([token(1, scopes=None)]))
+
+    assert snapshot["personal_access_tokens"][0]["scopes"] == []
+
+
+def test_a_github_error_body_behind_a_header_stripping_proxy_blames_the_token():
+    server = FakeServer([token(1)])
+    body = json.dumps(
+        {
+            "message": "Must have admin rights",
+            "documentation_url": "https://docs.github.com/enterprise-server@3.23/rest",
+        }
+    ).encode()
+
+    def stripping(url, headers):
+        if "/admin/tokens" in url:
+            return 403, {}, body
+        return server(url, headers)
+
+    client = github.Client(f"{PROXY}/api/v3", CANARY, transport=stripping)
+
+    with pytest.raises(github.CollectorError, match="site_admin scope"):
+        github.collect(client)
+
+
 def test_a_proxy_refusal_names_the_proxy_and_the_path():
     server = FakeServer([token(1)])
 
@@ -204,6 +260,12 @@ def test_a_proxy_refusal_names_the_proxy_and_the_path():
             1, user={"login": "octocat", "html_url": "https://other.invalid/octocat"}
         ),
         token(1, user={"login": "octocat", "html_url": f"{SERVER}/octocat?tab=1"}),
+        token(1, user={"login": "octocat", "html_url": f"{SERVER}/octocat/"}),
+        token(1, user={"login": "octocat", "html_url": f"{SERVER}/hubot"}),
+        token(1, scopes=False),
+        token(1, scopes=""),
+        token(1, scopes={}),
+        token(1, scopes=0),
         {key: value for key, value in token(1).items() if key != "expires_at"},
         CANARY,
     ],
@@ -282,3 +344,60 @@ def test_a_redirect_is_not_followed(monkeypatch):
 
     assert status == 302
     assert requested == [("/api/v3/user", f"Bearer {CANARY}")]
+
+
+def _serve(handler, monkeypatch):
+    for variable in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        monkeypatch.delenv(variable, raising=False)
+    server = http.server.HTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def test_link_fields_sent_separately_are_read_together(monkeypatch):
+    class SplitLink(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header(
+                "Link", f'<{SERVER}/api/v3/admin/tokens?page=1>; rel="prev"'
+            )
+            self.send_header(
+                "Link", f'<{SERVER}/api/v3/admin/tokens?page=3>; rel="next"'
+            )
+            self.end_headers()
+            self.wfile.write(b"[]")
+
+        def log_message(self, *args):
+            pass
+
+    server = _serve(SplitLink, monkeypatch)
+    try:
+        _, headers, _ = github.urllib_transport(
+            f"http://127.0.0.1:{server.server_port}/api/v3/admin/tokens", {}
+        )
+    finally:
+        server.shutdown()
+
+    assert github._has_next_page(headers, 0)
+
+
+def test_an_error_body_is_kept_for_diagnosis(monkeypatch):
+    class Refuse(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(403)
+            self.end_headers()
+            self.wfile.write(b'{"documentation_url": "https://docs.github.com/rest"}')
+
+        def log_message(self, *args):
+            pass
+
+    server = _serve(Refuse, monkeypatch)
+    try:
+        status, _, body = github.urllib_transport(
+            f"http://127.0.0.1:{server.server_port}/api/v3/admin/tokens", {}
+        )
+    finally:
+        server.shutdown()
+
+    assert status == 403
+    assert b"docs.github.com" in body
