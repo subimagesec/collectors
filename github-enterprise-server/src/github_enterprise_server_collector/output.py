@@ -23,6 +23,8 @@ def destination(value: str) -> Destination:
     if not value or value == "-":
         raise PublicationError("Use a local file path, s3:// URL, or gs:// URL.")
     if "://" not in value:
+        if value.endswith(("/", os.sep)):
+            raise PublicationError("The output must name a file.")
         path = Path(value).expanduser()
         if not path.name or path.is_dir():
             raise PublicationError("The output must name a file.")
@@ -35,6 +37,7 @@ def destination(value: str) -> Destination:
         or "@" in parsed.netloc
         or ":" in parsed.netloc
         or not parsed.path.strip("/")
+        or parsed.path.endswith("/")
         or parsed.query
         or parsed.fragment
     ):

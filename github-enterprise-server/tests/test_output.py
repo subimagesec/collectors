@@ -40,6 +40,8 @@ def test_failed_replacement_preserves_previous_snapshot(tmp_path, monkeypatch):
         "https://example.invalid/snapshot.json",
         "s3://example-bucket",
         "gs://example-bucket/",
+        "gs://example-bucket/snapshots/",
+        "snapshots/",
         "s3://credential@example-bucket/snapshot.json",
         "s3://example-bucket:443/snapshot.json",
         "gs://example-bucket/snapshot.json?token=synthetic",

@@ -23,14 +23,14 @@ The snapshot never contains the token value, its hash, its last eight characters
 
 ## Freshness and replacement
 
-`status: "complete"` means that the collector read every page of the token list and validated every record. Pages are read in sequence, so a token created or revoked during the run might be missing or present. The collector keeps one record for a token that appears on two pages.
+`status: "complete"` means that the collector read every page of the token list and validated every record. Pages are read in sequence by offset, so a token created or revoked during the run might be missing or present, and a revocation during the run can shift a still-valid token past a page boundary so that this run misses it. The collector keeps one record for a token that appears on two pages.
 
 `collected_at` is the UTC time at which collection finished, from the collector host's clock. `snapshot_id` is a unique run identifier, not a sortable sequence. `collector.name` and `collector.version` identify the producer.
 
 A consumer applies a snapshot this way:
 
 1. It accepts only a complete snapshot that passes the schema, and for each `server_url` keeps the snapshot with the latest `collected_at`.
-1. It replaces the instance's classic tokens as a unit. A token that is absent from the newest snapshot was revoked or expired and removed, and the consumer deletes it.
+1. It replaces the instance's classic tokens as a unit, and deletes a token that is absent from the newest snapshot. Absence usually means that the token was revoked, expired, or removed, but it isn't proof: a token missed because of changes during the run reappears in the next snapshot.
 1. It never deletes tokens of another `server_url`, or tokens that another source reported.
 
 Run one collector for each instance, and write to one fixed object key. Watch the job for failures and the object for freshness: a failed run leaves the previous snapshot in place, and a consumer can't tell a stale snapshot from a quiet instance.

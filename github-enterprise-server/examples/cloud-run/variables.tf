@@ -83,8 +83,8 @@ variable "output_object" {
   default     = "github-enterprise-server/snapshot.json"
 
   validation {
-    condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9/_.-]*$", var.output_object))
-    error_message = "Use a relative object key containing letters, digits, slashes, underscores, dots, or hyphens."
+    condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9/_.-]*\\.json$", var.output_object))
+    error_message = "Use a relative object key that ends in .json and contains letters, digits, slashes, underscores, dots, or hyphens."
   }
 }
 

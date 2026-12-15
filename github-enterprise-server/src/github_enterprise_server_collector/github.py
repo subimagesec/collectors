@@ -19,6 +19,7 @@ MAX_PAGES = 10_000
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 _RETRY_STATUSES = frozenset({429, 502, 503, 504})
 _MAX_ATTEMPTS = 4
+_MAX_RETRY_DELAY = 60.0
 
 Response = tuple[int, Mapping[str, str], bytes]
 Transport = Callable[[str, Mapping[str, str]], Response]
@@ -109,23 +110,50 @@ class Client:
                     raise CollectorError(
                         f"GitHub Enterprise Server returned invalid JSON for {path}."
                     ) from None
-            if status in _RETRY_STATUSES and attempt < _MAX_ATTEMPTS:
+            retryable = status in _RETRY_STATUSES or _rate_limited(status, headers)
+            if retryable and attempt < _MAX_ATTEMPTS:
                 self._sleep(_retry_delay(headers, attempt))
                 continue
-            raise CollectorError(_status_message(path, status))
+            raise CollectorError(_status_message(path, status, headers))
         raise AssertionError("unreachable")
 
 
-def _retry_delay(headers: Mapping[str, str], attempt: int) -> float:
-    retry_after = {key.lower(): value for key, value in headers.items()}.get(
-        "retry-after", ""
+def _lowered(headers: Mapping[str, str]) -> dict[str, str]:
+    return {key.lower(): value for key, value in headers.items()}
+
+
+def _rate_limited(status: int, headers: Mapping[str, str]) -> bool:
+    # GitHub reports primary and secondary rate limits as 403 as well as 429.
+    lowered = _lowered(headers)
+    return status in (403, 429) and (
+        "retry-after" in lowered or lowered.get("x-ratelimit-remaining") == "0"
     )
+
+
+def _retry_delay(headers: Mapping[str, str], attempt: int) -> float:
+    lowered = _lowered(headers)
+    retry_after = lowered.get("retry-after", "")
+    reset = lowered.get("x-ratelimit-reset", "")
     if retry_after.isdigit():
-        return min(float(retry_after), 60.0)
-    return float(2**attempt)
+        delay = float(retry_after)
+    elif lowered.get("x-ratelimit-remaining") == "0" and reset.isdigit():
+        delay = max(float(reset) - time.time(), 0.0) + 1.0
+    else:
+        return float(2**attempt)
+    if delay > _MAX_RETRY_DELAY:
+        raise CollectorError(
+            f"GitHub Enterprise Server asked the collector to wait {int(delay)} "
+            "seconds. Run it again later."
+        )
+    return delay
 
 
-def _status_message(path: str, status: int) -> str:
+def _status_message(path: str, status: int, headers: Mapping[str, str]) -> str:
+    if _rate_limited(status, headers):
+        return (
+            "GitHub Enterprise Server kept rate limiting the collector. "
+            "Run it again later."
+        )
     if status == 401:
         return (
             "GitHub Enterprise Server rejected the token. "

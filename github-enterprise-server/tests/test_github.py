@@ -80,13 +80,37 @@ def test_extra_token_scopes_are_reported():
     ]
 
 
-def test_a_rate_limited_page_is_retried():
+@pytest.mark.parametrize(
+    "failure",
+    [
+        (429, {"Retry-After": "1"}, b""),
+        (403, {"Retry-After": "1"}, b""),
+        (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "0"}, b""),
+    ],
+)
+def test_a_rate_limited_page_is_retried(failure):
     server = FakeServer([token(1)])
-    server.failures["/admin/tokens"] = [(429, {"Retry-After": "1"}, b"")]
+    server.failures["/admin/tokens"] = [failure]
 
     snapshot = collect(server)
 
     assert len(snapshot["personal_access_tokens"]) == 1
+
+
+def test_a_long_rate_limit_stops_the_run_instead_of_retrying_early():
+    server = FakeServer([token(1)])
+    server.failures["/admin/tokens"] = [(429, {"Retry-After": "600"}, b"")]
+
+    with pytest.raises(github.CollectorError, match="wait 600 seconds"):
+        collect(server)
+
+
+def test_a_persistent_rate_limit_is_not_reported_as_a_missing_scope():
+    server = FakeServer([token(1)])
+    server.failures["/admin/tokens"] = [(403, {"Retry-After": "1"}, b"")] * 4
+
+    with pytest.raises(github.CollectorError, match="rate limiting"):
+        collect(server)
 
 
 @pytest.mark.parametrize("status", [403, 404])

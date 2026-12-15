@@ -13,7 +13,7 @@ To configure the manifest, follow these steps:
 1. Deliver a Secret named `ghes-token-collector` with a `token` key to the namespace, through your secret-management process. The token is a site administrator's classic token with only the `site_admin` scope. Limit who can read Secrets or create workloads in this namespace.
 1. If the instance uses a private certificate authority, mount a bundle that includes it and set `SSL_CERT_FILE` to its path.
 
-To write to Cloud Storage on GKE instead, set `--output` to a `gs://` URL, remove the AWS variables and the EKS annotation, and grant the Kubernetes service account `roles/storage.objectUser` on the bucket through [Workload Identity Federation for GKE](https://cloud.google.com/kubernetes-engine/docs/how-to/workload-identity).
+To write to Cloud Storage on GKE instead, set `--output` to a `gs://` URL, remove the AWS variables and the EKS annotation, and grant the Kubernetes service account `roles/storage.objectUser` on the bucket through [Workload Identity Federation for GKE](https://cloud.google.com/kubernetes-engine/docs/how-to/workload-identity), with an IAM condition that limits it to the snapshot object: `resource.name == 'projects/_/buckets/BUCKET/objects/KEY'`.
 
 ## Apply and verify
 
