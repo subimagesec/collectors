@@ -1,0 +1,45 @@
+name: GitHub Enterprise Server checks
+
+on:
+  pull_request:
+    paths:
+      - "github-enterprise-server/**"
+      - ".github/workflows/ghes-checks.yml"
+  push:
+    branches: [main]
+    paths:
+      - "github-enterprise-server/**"
+      - ".github/workflows/ghes-checks.yml"
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghes-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    defaults:
+      run:
+        working-directory: github-enterprise-server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.12.13"
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+          cache-dependency-glob: "github-enterprise-server/uv.lock"
+      - run: uv sync --frozen --all-extras
+      - run: make test
