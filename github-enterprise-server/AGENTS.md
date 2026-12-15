@@ -10,14 +10,20 @@ which needs a site administrator's classic token with the `site_admin` scope.
 GitHub Apps can't call it. That is why this collector exists: the customer keeps
 the site administrator token, and only the metadata leaves their network.
 
-Cartography reads the snapshot:
-`cartography --selected-modules github,ontology --github-config-env-var GITHUB_CONFIG --github-enterprise-server-token-source <file, directory, or bucket prefix>`.
-See [Classic PATs on GitHub Enterprise Server](https://docs.cartography.dev/modules/github/config.html#classic-pats-on-github-enterprise-server).
+Two consumers read the snapshot:
+
+- **Cartography**: `cartography --selected-modules github,ontology --github-config-env-var GITHUB_CONFIG --github-enterprise-server-token-source <file, directory, or bucket prefix>`.
+  See [Classic PATs on GitHub Enterprise Server](https://docs.cartography.dev/modules/github/config.html#classic-pats-on-github-enterprise-server).
+- **Subimage**: the GitHub module in Subimage, a managed Cartography that is
+  faster to run and operate. See the
+  [Subimage setup guide](https://docs.subimage.io/docs/modules/github/setup#read-classic-personal-access-tokens)
+  or [subimage.io](https://subimage.io).
 
 ## Set up the collector for a user
 
-Ask the user which cloud holds the bucket and how the job reaches the instance.
-Then follow these steps in order:
+Ask the user which consumer they use (Cartography or Subimage), which cloud
+holds the bucket, and how the job reaches the instance. Then follow these steps
+in order:
 
 1. **Create the token.** A site administrator creates a classic personal access
    token with only the `site_admin` scope, ideally on a dedicated service user.
@@ -43,8 +49,8 @@ Then follow these steps in order:
 
    | Cloud | Example | Reader access |
    | --- | --- | --- |
-   | Google Cloud | [Cloud Run and Cloud Scheduler](examples/cloud-run/README.md) | Add the reader's principal to `snapshot_readers`. |
-   | Kubernetes | [CronJob](examples/kubernetes/README.md) | Grant read access to the bucket yourself. |
+   | Google Cloud | [Cloud Run and Cloud Scheduler](examples/cloud-run/README.md) | Add the reader's principal to `snapshot_readers`: for Subimage, its GCP integration's principal, or `si-INSTALL_ID-github` when Subimage runs on GKE in the user's project. |
+   | Kubernetes | [CronJob](examples/kubernetes/README.md) | Grant read access to the bucket yourself. For Subimage on S3, create `SubImageGitHubTokenSnapshotRole` from the Subimage setup guide. |
 
    Pin `ghcr.io/subimagesec/collectors/github-enterprise-server` by digest:
 
@@ -55,9 +61,16 @@ Then follow these steps in order:
 5. **Run it once by hand** and confirm that a snapshot appears at the output
    key. Don't wait for the schedule.
 
-6. **Connect the consumer.** Cartography needs the same run to sync the
-   instance's organizations, because a token connects to the organizations that
-   its owner belongs to.
+6. **Connect the consumer.**
+   - Subimage: in **Modules** > **GitHub**, set the token snapshot location to
+     the Cloud Run example's `snapshot_source` output, or to the
+     `s3://<bucket>/<prefix>/` that the CronJob writes to plus the bucket's AWS
+     account ID. The GitHub module must already sync the instance's
+     organizations. Then run a sync.
+   - Cartography: pass the bucket prefix to
+     `--github-enterprise-server-token-source` in the same run that syncs the
+     instance's organizations, because a token connects to the organizations
+     that its owner belongs to.
 
 ## Gotchas
 
@@ -79,7 +92,7 @@ Then follow these steps in order:
 | --- | --- |
 | `src/github_enterprise_server_collector/github.py` | API client, validation, and snapshot assembly. |
 | `src/github_enterprise_server_collector/output.py` | Atomic publication to a file, S3, or GCS. |
-| `schemas/v1.json`, `docs/format.md` | The snapshot contract that Cartography depends on. |
+| `schemas/v1.json`, `docs/format.md` | The snapshot contract that Cartography and Subimage depend on. |
 | `examples/` | Terraform and Kubernetes deployments. CI validates them. |
 
 ## Change the collector

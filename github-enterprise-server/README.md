@@ -2,7 +2,7 @@
 
 A customer-run collector that exports a JSON snapshot of every classic personal access token on a GitHub Enterprise Server instance: its owner, scopes, note, creation time, and expiration. It never exports a token value or a token hash.
 
-GitHub Enterprise Server lists classic personal access tokens only through the site administrator endpoint [`GET /admin/tokens`](https://docs.github.com/en/enterprise-server@latest/rest/enterprise-admin/users#list-personal-access-tokens). GitHub Apps can't call it, and organization owners can't list the classic tokens of their members. The collector runs where you control a site administrator's token, so that token never leaves your network. It publishes only to the local file, S3 object, or Google Cloud Storage object that you select. [Cartography](https://docs.cartography.dev/modules/github/index.html) ingests the snapshot into its `GitHubPersonalAccessToken` nodes.
+GitHub Enterprise Server lists classic personal access tokens only through the site administrator endpoint [`GET /admin/tokens`](https://docs.github.com/en/enterprise-server@latest/rest/enterprise-admin/users#list-personal-access-tokens). GitHub Apps can't call it, and organization owners can't list the classic tokens of their members. The collector runs where you control a site administrator's token, so that token never leaves your network. It publishes only to the local file, S3 object, or Google Cloud Storage object that you select. [Cartography](https://docs.cartography.dev/modules/github/index.html) and [Subimage](https://subimage.io) ingest the snapshot as `GitHubPersonalAccessToken` nodes.
 
 ## Create the token
 
@@ -79,7 +79,19 @@ Run the collector once a day. Choose an example:
 
 The job needs outbound HTTPS to the instance and to the bucket, and accepts no inbound traffic.
 
-## Ingest the snapshot
+## Use with Subimage
+
+[Subimage](https://subimage.io) reads the snapshot from your bucket on each GitHub sync, and links each token to the organizations that its owner belongs to. To connect it, follow these steps:
+
+1. Create the token and deploy a scheduled example, as described earlier.
+1. Give Subimage read access to the snapshot folder:
+   - **GCS**: in the Cloud Run example, add Subimage's GCP principal to `snapshot_readers`. If Subimage runs on GKE in your own Google Cloud project, add the `si-INSTALL_ID-github` service account that Subimage's GitHub module settings show.
+   - **S3**: create the read-only `SubImageGitHubTokenSnapshotRole` that the Subimage setup guide describes.
+1. In Subimage, open **Modules** > **GitHub**, and set the token snapshot location to the folder that holds the snapshot, such as the Cloud Run example's `snapshot_source` output. For S3, also enter the bucket's AWS account ID.
+
+For details, see [Read classic personal access tokens](https://docs.subimage.io/docs/modules/github/setup#read-classic-personal-access-tokens) in the Subimage GitHub setup guide.
+
+## Use with Cartography
 
 Pass the bucket prefix or file to Cartography's `--github-enterprise-server-token-source`, in a run that also syncs the instance's organizations with `--github-config-env-var`. Cartography links each token to the organizations that its owner belongs to. See [Classic PATs on GitHub Enterprise Server](https://docs.cartography.dev/modules/github/config.html#classic-pats-on-github-enterprise-server).
 

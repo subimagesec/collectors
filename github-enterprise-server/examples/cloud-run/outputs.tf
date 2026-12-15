@@ -14,6 +14,6 @@ output "runtime_service_account" {
 }
 
 output "snapshot_source" {
-  description = "Snapshot prefix for Cartography's --github-enterprise-server-token-source. Add the reader's principal to snapshot_readers, which grants read access to the whole snapshot bucket."
+  description = "Snapshot prefix for Subimage's GitHub module token snapshot location or Cartography's --github-enterprise-server-token-source. Add the reader's principal to snapshot_readers, which grants read access to the whole snapshot bucket."
   value       = "gs://${google_storage_bucket.snapshots.name}/${dirname(var.output_object) == "." ? "" : "${dirname(var.output_object)}/"}"
 }

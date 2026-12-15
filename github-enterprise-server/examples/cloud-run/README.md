@@ -49,4 +49,7 @@ The default schedule is daily at 02:00 UTC, with a 30-minute timeout and no retr
 
 ## Grant a consumer read access
 
-Add each consumer's principal to `snapshot_readers`, which grants `roles/storage.objectViewer` on the bucket. Then pass the `snapshot_source` output to Cartography's `--github-enterprise-server-token-source`.
+Add each consumer's principal to `snapshot_readers`, which grants `roles/storage.objectViewer` on the bucket. Then give the consumer the `snapshot_source` output:
+
+- **Subimage**: add the principal of Subimage's GCP integration, or `si-INSTALL_ID-github` when Subimage runs on GKE in your own project. Then enter `snapshot_source` as the token snapshot location in **Modules** > **GitHub**. See the [Subimage setup guide](https://docs.subimage.io/docs/modules/github/setup#read-classic-personal-access-tokens).
+- **Cartography**: pass `snapshot_source` to `--github-enterprise-server-token-source`.
