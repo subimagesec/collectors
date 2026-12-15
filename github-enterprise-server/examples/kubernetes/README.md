@@ -36,4 +36,4 @@ To write to Cloud Storage on GKE instead, set `--output` to a `gs://` URL, remov
 The CronJob forbids overlapping scheduled runs, doesn't retry, and stops a run after 30 minutes. A failed run leaves the previous snapshot in place. This example grants no reader. A consumer, such as Cartography, lists the snapshot's prefix before it reads the snapshot, so grant it both separately:
 
 - **S3**: `s3:GetObject` on `arn:aws:s3:::BUCKET/KEY`, and `s3:ListBucket` on `arn:aws:s3:::BUCKET` with an `s3:prefix` condition that limits it to the snapshot's prefix.
-- **Cloud Storage**: `roles/storage.objectViewer` on the bucket.
+- **Cloud Storage**: `roles/storage.objectViewer` on a bucket that holds only snapshots. The role covers every object in the bucket, so don't grant it on a shared bucket.
