@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import ssl
 import time
 import urllib.error
@@ -20,6 +21,8 @@ MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 _RETRY_STATUSES = frozenset({429, 502, 503, 504})
 _MAX_ATTEMPTS = 4
 _MAX_RETRY_DELAY = 60.0
+_SCOPE_NAME = re.compile(r"[a-z][a-z0-9_:]*")
+_TOKEN_FIELDS = frozenset({"id", "scopes", "created_at", "expires_at", "user"})
 
 Response = tuple[int, Mapping[str, str], bytes]
 Transport = Callable[[str, Mapping[str, str]], Response]
@@ -184,17 +187,19 @@ def collect(
 
     tokens: dict[int, dict[str, Any]] = {}
     for page in range(1, MAX_PAGES + 1):
-        batch, _ = client.get("/admin/tokens", {"per_page": PAGE_SIZE, "page": page})
+        batch, page_headers = client.get(
+            "/admin/tokens", {"per_page": PAGE_SIZE, "page": page}
+        )
         if not isinstance(batch, list):
             raise CollectorError(
                 "GitHub Enterprise Server returned an unexpected token list."
             )
         for raw in batch:
-            token = _token(raw, include_notes=include_notes)
+            token = _token(raw, server_url, include_notes=include_notes)
             # A token created during the run shifts later pages, so a token can
             # appear on two pages.
             tokens[token["id"]] = token
-        if len(batch) < PAGE_SIZE:
+        if not batch or not _has_next_page(page_headers, len(batch)):
             break
     else:
         raise CollectorError("The token list has more pages than the collector reads.")
@@ -211,6 +216,16 @@ def collect(
     }
 
 
+def _has_next_page(headers: Mapping[str, str], count: int) -> bool:
+    # The Link header is authoritative, since a server can cap per_page below
+    # what the collector asks for. Its URLs are never followed: the next request
+    # goes to the configured API URL.
+    link = _lowered(headers).get("link")
+    if link is None:
+        return count >= PAGE_SIZE
+    return 'rel="next"' in link
+
+
 def _check_scopes(headers: Mapping[str, str], warn: Callable[[str], None]) -> None:
     header = {key.lower(): value for key, value in headers.items()}.get(
         "x-oauth-scopes"
@@ -223,23 +238,35 @@ def _check_scopes(headers: Mapping[str, str], warn: Callable[[str], None]) -> No
             "The token lacks the site_admin scope, which listing personal access "
             "tokens requires."
         )
-    extra = sorted(scopes - {"site_admin"})
+    extra = scopes - {"site_admin"}
     if extra:
+        # Only well-formed scope names reach the log, never arbitrary header text.
+        named = sorted(scope for scope in extra if _SCOPE_NAME.fullmatch(scope))
+        listed = ", ".join(named) if named else "unrecognized scopes"
         warn(
-            "The token has scopes the collector doesn't need: "
-            f"{', '.join(extra)}. Use a token with only site_admin."
+            f"The token has scopes the collector doesn't need: {listed}. "
+            "Use a token with only site_admin."
         )
 
 
 def _origin(value: Any, field: str) -> str:
     parsed = urlsplit(value) if isinstance(value, str) else None
-    if parsed is None or parsed.scheme not in ("http", "https") or not parsed.hostname:
+    if (
+        parsed is None
+        or parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or "@" in parsed.netloc
+        or parsed.query
+        or parsed.fragment
+    ):
         raise CollectorError(f"GitHub Enterprise Server returned an invalid {field}.")
     return urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
 
 
-def _token(raw: Any, *, include_notes: bool) -> dict[str, Any]:
-    if not isinstance(raw, dict):
+def _token(raw: Any, server_url: str, *, include_notes: bool) -> dict[str, Any]:
+    # A missing field must not read as a null one: a missing expires_at would
+    # become a token that never expires, and a missing user an ownerless token.
+    if not isinstance(raw, dict) or not _TOKEN_FIELDS <= raw.keys():
         raise CollectorError(
             "GitHub Enterprise Server returned an unexpected token record."
         )
@@ -260,7 +287,7 @@ def _token(raw: Any, *, include_notes: bool) -> dict[str, Any]:
         "scopes": sorted(set(scopes)),
         "created_at": _timestamp(raw.get("created_at"), token_id),
         "expires_at": _timestamp(raw.get("expires_at"), token_id),
-        "owner": _owner(raw.get("user"), token_id),
+        "owner": _owner(raw["user"], server_url, token_id),
     }
 
 
@@ -276,7 +303,7 @@ def _timestamp(value: Any, token_id: int) -> str | None:
     return parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def _owner(raw: Any, token_id: int) -> dict[str, str] | None:
+def _owner(raw: Any, server_url: str, token_id: int) -> dict[str, str] | None:
     # GitHub returns no user for a token whose owner was deleted.
     if raw is None:
         return None
@@ -285,5 +312,9 @@ def _owner(raw: Any, token_id: int) -> dict[str, str] | None:
     login, html_url = raw.get("login"), raw.get("html_url")
     if not isinstance(login, str) or not login or not isinstance(html_url, str):
         raise CollectorError(f"Token {token_id} has a malformed owner.")
-    _origin(html_url, "owner profile URL")
+    # Consumers match owners to organization members by exact profile URL, so
+    # it must be a plain profile on the same instance.
+    path = urlsplit(html_url).path.strip("/")
+    if _origin(html_url, "owner profile URL") != server_url or not path or "/" in path:
+        raise CollectorError(f"Token {token_id} has a malformed owner.")
     return {"login": login, "html_url": html_url}

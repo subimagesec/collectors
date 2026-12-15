@@ -33,4 +33,4 @@ To write to Cloud Storage on GKE instead, set `--output` to a `gs://` URL, remov
 
 1. Confirm that the object has a current `collected_at`.
 
-The CronJob forbids overlapping scheduled runs, doesn't retry, and stops a run after 30 minutes. A failed run leaves the previous snapshot in place. This example grants no reader: give your consumer, such as Cartography, read access to the object separately.
+The CronJob forbids overlapping scheduled runs, doesn't retry, and stops a run after 30 minutes. A failed run leaves the previous snapshot in place. This example grants no reader: give your consumer, such as Cartography, permission to list the snapshot's prefix and read the object separately. A consumer lists the prefix before it reads the snapshot.

@@ -45,6 +45,15 @@ def test_every_page_is_read_and_a_token_seen_twice_is_kept_once():
     assert len(pages) == 3
 
 
+def test_a_server_that_caps_the_page_size_is_read_to_the_last_page():
+    server = FakeServer([token(i) for i in range(1, 86)], page_size=30, links=True)
+
+    snapshot = collect(server)
+
+    assert len(snapshot["personal_access_tokens"]) == 85
+    assert all(url.startswith(SERVER) for url, _ in server.requests)
+
+
 def test_notes_are_left_out_on_request():
     snapshot = collect(FakeServer([token(1)]), include_notes=False)
 
@@ -78,6 +87,17 @@ def test_extra_token_scopes_are_reported():
         "The token has scopes the collector doesn't need: repo. "
         "Use a token with only site_admin."
     ]
+
+
+def test_the_scope_warning_never_repeats_unrecognized_header_text():
+    warnings = []
+
+    collect(
+        FakeServer([token(1)], scopes=f"site_admin, {CANARY}"), warn=warnings.append
+    )
+
+    assert len(warnings) == 1
+    assert CANARY not in warnings[0]
 
 
 @pytest.mark.parametrize(
@@ -132,6 +152,11 @@ def test_a_refused_token_list_names_the_token_requirement(status):
         token(1, created_at="yesterday"),
         token(1, created_at="2026-01-02T03:04:05"),
         token(1, user={"login": "octocat"}),
+        token(
+            1, user={"login": "octocat", "html_url": "https://other.invalid/octocat"}
+        ),
+        token(1, user={"login": "octocat", "html_url": f"{SERVER}/octocat?tab=1"}),
+        {key: value for key, value in token(1).items() if key != "expires_at"},
         CANARY,
     ],
 )

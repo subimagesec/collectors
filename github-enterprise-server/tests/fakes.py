@@ -39,11 +39,14 @@ def token(token_id, login="octocat", **extra):
 class FakeServer:
     """A GitHub Enterprise Server API that serves /user and paged /admin/tokens."""
 
-    def __init__(self, tokens, *, scopes="site_admin", viewer=None, page_size=100):
+    def __init__(
+        self, tokens, *, scopes="site_admin", viewer=None, page_size=100, links=False
+    ):
         self.tokens = tokens
         self.scopes = scopes
         self.viewer = viewer or user("site-admin", site_admin=True)
         self.page_size = page_size
+        self.links = links
         self.requests = []
         self.failures = {}
 
@@ -63,5 +66,10 @@ class FakeServer:
             page = int(query["page"][0])
             per_page = min(int(query["per_page"][0]), self.page_size)
             batch = self.tokens[(page - 1) * per_page : page * per_page]
-            return 200, {}, json.dumps(batch).encode()
+            response_headers = {}
+            if self.links and page * per_page < len(self.tokens):
+                response_headers["Link"] = (
+                    f'<{CANARY}/api/v3/admin/tokens?page={page + 1}>; rel="next"'
+                )
+            return 200, response_headers, json.dumps(batch).encode()
         return 404, {}, b""
