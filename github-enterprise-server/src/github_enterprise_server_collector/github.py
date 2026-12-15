@@ -92,8 +92,9 @@ def urllib_transport(url: str, headers: Mapping[str, str]) -> Response:
             # as a CA without key usage, so the reason is worth showing.
             raise CollectorError(
                 "The GitHub Enterprise Server certificate failed verification: "
-                f"{rejected.verify_message}. Set SSL_CERT_FILE to a bundle with "
-                "the CA that issued it."
+                f"{rejected.verify_message}. If a private CA issued it, set "
+                "SSL_CERT_FILE to a bundle with that CA; otherwise check the "
+                "certificate and the URL's hostname."
             ) from None
         raise CollectorError(
             "Could not reach the GitHub Enterprise Server API. Check the URL, "
