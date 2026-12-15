@@ -1,0 +1,261 @@
+from __future__ import annotations
+
+import json
+import ssl
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import urlencode, urlsplit, urlunsplit
+from uuid import uuid4
+
+from github_enterprise_server_collector import __version__
+
+COLLECTOR_NAME = "subimage-collector-github-enterprise-server"
+PAGE_SIZE = 100
+MAX_PAGES = 10_000
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+_RETRY_STATUSES = frozenset({429, 502, 503, 504})
+_MAX_ATTEMPTS = 4
+
+Response = tuple[int, Mapping[str, str], bytes]
+Transport = Callable[[str, Mapping[str, str]], Response]
+
+
+class CollectorError(Exception):
+    pass
+
+
+def api_base_url(url: str) -> str:
+    parsed = urlsplit(url.strip())
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or "@" in parsed.netloc
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise CollectorError(
+            "Use the https:// URL of the GitHub Enterprise Server instance, "
+            "without credentials, a query, or a fragment."
+        )
+    path = parsed.path.rstrip("/")
+    if not path.endswith("/api/v3"):
+        path = f"{path}/api/v3"
+    return urlunsplit(("https", parsed.netloc, path, "", ""))
+
+
+class _RejectRedirect(urllib.request.HTTPRedirectHandler):
+    # A redirect could forward the site administrator's token to another host.
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def urllib_transport(url: str, headers: Mapping[str, str]) -> Response:
+    opener = urllib.request.build_opener(
+        _RejectRedirect(),
+        urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+    )
+    request = urllib.request.Request(url, headers=dict(headers), method="GET")
+    try:
+        with opener.open(request, timeout=60) as response:
+            body = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(body) > MAX_RESPONSE_BYTES:
+                raise CollectorError(
+                    "A GitHub Enterprise Server response is too large."
+                )
+            return response.status, dict(response.headers), body
+    except urllib.error.HTTPError as error:
+        return error.code, dict(error.headers or {}), b""
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise CollectorError(
+            "Could not reach the GitHub Enterprise Server API. Check the URL, "
+            "network access, proxy settings, and TLS trust (SSL_CERT_FILE)."
+        ) from None
+
+
+class Client:
+    def __init__(
+        self,
+        base_url: str,
+        token: str,
+        *,
+        transport: Transport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._base_url = base_url
+        self._headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": f"{COLLECTOR_NAME}/{__version__}",
+        }
+        self._transport = transport or urllib_transport
+        self._sleep = sleep
+
+    def get(
+        self, path: str, params: Mapping[str, int] | None = None
+    ) -> tuple[Any, Mapping[str, str]]:
+        url = f"{self._base_url}{path}"
+        if params:
+            url = f"{url}?{urlencode(params)}"
+        for attempt in range(1, _MAX_ATTEMPTS + 1):
+            status, headers, body = self._transport(url, self._headers)
+            if status == 200:
+                try:
+                    return json.loads(body), headers
+                except ValueError:
+                    raise CollectorError(
+                        f"GitHub Enterprise Server returned invalid JSON for {path}."
+                    ) from None
+            if status in _RETRY_STATUSES and attempt < _MAX_ATTEMPTS:
+                self._sleep(_retry_delay(headers, attempt))
+                continue
+            raise CollectorError(_status_message(path, status))
+        raise AssertionError("unreachable")
+
+
+def _retry_delay(headers: Mapping[str, str], attempt: int) -> float:
+    retry_after = {key.lower(): value for key, value in headers.items()}.get(
+        "retry-after", ""
+    )
+    if retry_after.isdigit():
+        return min(float(retry_after), 60.0)
+    return float(2**attempt)
+
+
+def _status_message(path: str, status: int) -> str:
+    if status == 401:
+        return (
+            "GitHub Enterprise Server rejected the token. "
+            "Check that it is valid and unexpired."
+        )
+    if path == "/admin/tokens" and status in (403, 404):
+        return (
+            "The token can't list personal access tokens. Use a classic personal "
+            "access token of a site administrator, with the site_admin scope."
+        )
+    return f"GitHub Enterprise Server returned HTTP {status} for {path}."
+
+
+def collect(
+    client: Client,
+    *,
+    include_notes: bool = True,
+    warn: Callable[[str], None] = lambda message: None,
+) -> dict[str, Any]:
+    viewer, headers = client.get("/user")
+    if not isinstance(viewer, dict) or viewer.get("site_admin") is not True:
+        raise CollectorError(
+            "The token doesn't belong to a site administrator. Use a classic "
+            "personal access token of a site administrator, with the site_admin scope."
+        )
+    server_url = _origin(viewer.get("html_url"), "the token owner's profile URL")
+    _check_scopes(headers, warn)
+
+    tokens: dict[int, dict[str, Any]] = {}
+    for page in range(1, MAX_PAGES + 1):
+        batch, _ = client.get("/admin/tokens", {"per_page": PAGE_SIZE, "page": page})
+        if not isinstance(batch, list):
+            raise CollectorError(
+                "GitHub Enterprise Server returned an unexpected token list."
+            )
+        for raw in batch:
+            token = _token(raw, include_notes=include_notes)
+            # A token created during the run shifts later pages, so a token can
+            # appear on two pages.
+            tokens[token["id"]] = token
+        if len(batch) < PAGE_SIZE:
+            break
+    else:
+        raise CollectorError("The token list has more pages than the collector reads.")
+
+    return {
+        "schema_version": "1.0",
+        "collector": {"name": COLLECTOR_NAME, "version": __version__},
+        "provider": "github_enterprise_server",
+        "server_url": server_url,
+        "collected_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "snapshot_id": str(uuid4()),
+        "status": "complete",
+        "personal_access_tokens": [tokens[token_id] for token_id in sorted(tokens)],
+    }
+
+
+def _check_scopes(headers: Mapping[str, str], warn: Callable[[str], None]) -> None:
+    header = {key.lower(): value for key, value in headers.items()}.get(
+        "x-oauth-scopes"
+    )
+    if header is None:
+        return
+    scopes = {scope.strip() for scope in header.split(",") if scope.strip()}
+    if "site_admin" not in scopes:
+        raise CollectorError(
+            "The token lacks the site_admin scope, which listing personal access "
+            "tokens requires."
+        )
+    extra = sorted(scopes - {"site_admin"})
+    if extra:
+        warn(
+            "The token has scopes the collector doesn't need: "
+            f"{', '.join(extra)}. Use a token with only site_admin."
+        )
+
+
+def _origin(value: Any, field: str) -> str:
+    parsed = urlsplit(value) if isinstance(value, str) else None
+    if parsed is None or parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise CollectorError(f"GitHub Enterprise Server returned an invalid {field}.")
+    return urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
+
+
+def _token(raw: Any, *, include_notes: bool) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise CollectorError(
+            "GitHub Enterprise Server returned an unexpected token record."
+        )
+    token_id = raw.get("id")
+    if not isinstance(token_id, int) or isinstance(token_id, bool) or token_id <= 0:
+        raise CollectorError("A token record has no valid ID.")
+    scopes = raw.get("scopes") or []
+    if not isinstance(scopes, list) or not all(isinstance(s, str) for s in scopes):
+        raise CollectorError(f"Token {token_id} has malformed scopes.")
+    note = raw.get("note")
+    if note is not None and not isinstance(note, str):
+        raise CollectorError(f"Token {token_id} has a malformed note.")
+    # Only these fields leave the collector. The API also returns token
+    # material (token, hashed_token, token_last_eight), which never does.
+    return {
+        "id": token_id,
+        "note": note if include_notes else None,
+        "scopes": sorted(set(scopes)),
+        "created_at": _timestamp(raw.get("created_at"), token_id),
+        "expires_at": _timestamp(raw.get("expires_at"), token_id),
+        "owner": _owner(raw.get("user"), token_id),
+    }
+
+
+def _timestamp(value: Any, token_id: int) -> str | None:
+    if value is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        raise CollectorError(f"Token {token_id} has a malformed timestamp.") from None
+    if parsed.tzinfo is None:
+        raise CollectorError(f"Token {token_id} has a timestamp without a time zone.")
+    return parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _owner(raw: Any, token_id: int) -> dict[str, str] | None:
+    # GitHub returns no user for a token whose owner was deleted.
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise CollectorError(f"Token {token_id} has a malformed owner.")
+    login, html_url = raw.get("login"), raw.get("html_url")
+    if not isinstance(login, str) or not login or not isinstance(html_url, str):
+        raise CollectorError(f"Token {token_id} has a malformed owner.")
+    _origin(html_url, "owner profile URL")
+    return {"login": login, "html_url": html_url}

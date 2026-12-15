@@ -9,6 +9,7 @@ Agents setting up or changing a collector should start with [AGENTS.md](AGENTS.m
 | Collector | Description |
 | --- | --- |
 | [1Password](./1password) | Export selected vaults, access grants, group memberships, and item metadata. |
+| [GitHub Enterprise Server](./github-enterprise-server) | Export classic personal access token metadata: owners, scopes, and expiration. |
 
 Each collector owns its source, dependencies, tests, schema, documentation, and deployment examples in its directory. Follow the collector's README for authentication and usage. Future collectors can use their own runtime and release cycle.
 

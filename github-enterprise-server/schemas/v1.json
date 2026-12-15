@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/subimagesec/collectors/main/github-enterprise-server/schemas/v1.json",
+  "title": "GitHub Enterprise Server personal access token snapshot v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "collector", "provider", "server_url", "collected_at",
+    "snapshot_id", "status", "personal_access_tokens"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "collector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"const": "subimage-collector-github-enterprise-server"},
+        "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"}
+      }
+    },
+    "provider": {"const": "github_enterprise_server"},
+    "server_url": {"type": "string", "pattern": "^https?://[^/?#]+$"},
+    "collected_at": {"type": "string", "format": "date-time"},
+    "snapshot_id": {"type": "string", "format": "uuid"},
+    "status": {"const": "complete"},
+    "personal_access_tokens": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "note", "scopes", "created_at", "expires_at", "owner"],
+        "properties": {
+          "id": {"type": "integer", "minimum": 1},
+          "note": {"type": ["string", "null"]},
+          "scopes": {
+            "type": "array", "uniqueItems": true,
+            "items": {"type": "string"}
+          },
+          "created_at": {"$ref": "#/$defs/timestamp"},
+          "expires_at": {"$ref": "#/$defs/timestamp"},
+          "owner": {
+            "oneOf": [
+              {"type": "null"},
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["login", "html_url"],
+                "properties": {
+                  "login": {"type": "string", "minLength": 1},
+                  "html_url": {"type": "string", "pattern": "^https?://"}
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "timestamp": {
+      "oneOf": [{"type": "null"}, {"type": "string", "format": "date-time"}]
+    }
+  }
+}
