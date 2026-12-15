@@ -228,6 +228,21 @@ def test_a_github_error_body_behind_a_header_stripping_proxy_blames_the_token():
         github.collect(client)
 
 
+def test_an_unparseable_documentation_url_is_a_proxy_refusal():
+    server = FakeServer([token(1)])
+    body = json.dumps({"documentation_url": "https://[invalid"}).encode()
+
+    def proxy(url, headers):
+        if "/admin/tokens" in url:
+            return 403, {}, body
+        return server(url, headers)
+
+    client = github.Client(f"{PROXY}/api/v3", CANARY, transport=proxy)
+
+    with pytest.raises(github.CollectorError, match="proxy or firewall"):
+        github.collect(client)
+
+
 def test_a_proxy_refusal_names_the_proxy_and_the_path():
     server = FakeServer([token(1)])
 
@@ -400,4 +415,4 @@ def test_an_error_body_is_kept_for_diagnosis(monkeypatch):
         server.shutdown()
 
     assert status == 403
-    assert b"docs.github.com" in body
+    assert json.loads(body) == {"documentation_url": "https://docs.github.com/rest"}

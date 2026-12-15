@@ -186,7 +186,12 @@ def _answered_by_github(headers: Mapping[str, str], body: bytes) -> bool:
     except ValueError:
         return False
     link = error.get("documentation_url") if isinstance(error, dict) else None
-    return isinstance(link, str) and urlsplit(link).hostname in _GITHUB_DOCS_HOSTS
+    if not isinstance(link, str):
+        return False
+    try:
+        return urlsplit(link).hostname in _GITHUB_DOCS_HOSTS
+    except ValueError:
+        return False
 
 
 def _status_message(
