@@ -89,6 +89,8 @@ The job needs outbound HTTPS to the instance and to the bucket, and accepts no i
    - **S3**: create the read-only `SubImageGitHubTokenSnapshotRole` that the Subimage setup guide describes, with the trust policy for where your Subimage deployment runs.
 1. In Subimage, open **Modules** > **GitHub**, and set the token snapshot location to the folder that holds the snapshot, such as the Cloud Run example's `snapshot_source` output. For S3, also enter the bucket's AWS account ID.
 
+The collector can reach your server directly or through the same proxy that Subimage uses: `--server-url` accepts the GitHub module's `github_url` as is. Either way, the snapshot names your server's own web address, the one that `github_web_url` holds, so Subimage matches it to your organizations.
+
 For details, see [Read classic personal access tokens](https://docs.subimage.io/docs/modules/github/setup#read-classic-personal-access-tokens) in the Subimage GitHub setup guide.
 
 ## Use with Cartography
